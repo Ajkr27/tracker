@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>API Tracker — Jira Import + Manual Update</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --bg:#0f1420; --panel:#161d2e; --ink:#e6e9f2; --muted:#8b93a7;
+    --border:#2a3348; --brand:#5b7cfa; --brand-d:#4863d0;
+    --jira:#1e2540; --jira-ink:#93a6ff;
+    --manual:#2a2416; --new:#123625; --upd:#3a2c12; --miss:#3a1616; --unch:#232a3a;
+    --green:#3ddc84; --amber:#e0a53d; --red:#e0645e; --grey:#8892a4;
+    --row-hover:#1c2438; --head-bg:#1b2338; --toast-bg:#232c42;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:'Segoe UI',system-ui,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:14px}
+  header{background:var(--panel);border-bottom:1px solid var(--border);padding:12px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;position:sticky;top:0;z-index:20}
+  header h1{font-size:17px;margin:0;font-weight:700;letter-spacing:.2px;color:var(--ink)}
+  header .spacer{flex:1}
+  .btn{border:1px solid var(--border);background:var(--panel);color:var(--ink);padding:8px 13px;border-radius:7px;cursor:pointer;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:6px;transition:.12s}
+  .btn:hover{border-color:var(--brand);color:var(--brand)}
+  .btn.primary{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .btn.primary:hover{background:var(--brand-d);color:#fff}
+  .btn:disabled{opacity:.4;cursor:not-allowed;border-color:var(--border);color:var(--muted)}
+  .toolbar{padding:12px 20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .toolbar input[type=search]{padding:8px 11px;border:1px solid var(--border);border-radius:7px;min-width:230px;font-size:13px;background:var(--panel);color:var(--ink)}
+  .toolbar input[type=search]::placeholder{color:var(--muted)}
+  .toolbar label{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px;cursor:pointer}
+  .count-pill{background:var(--panel);border:1px solid var(--border);border-radius:20px;padding:4px 12px;font-size:12px;color:var(--muted);font-weight:600}
+  .wrap{padding:0 20px 40px}
+  .tablecard{background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:auto;max-height:calc(100vh - 165px)}
+  table{border-collapse:separate;border-spacing:0;width:100%;min-width:1500px}
+  th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap;font-size:13px}
+  th{position:sticky;top:0;background:var(--head-bg);z-index:5;font-weight:700;color:var(--muted);border-bottom:2px solid var(--border);cursor:default;user-select:none}
+  th.jira-h{background:var(--jira);color:var(--jira-ink)}
+  th.manual-h{background:var(--manual);color:#e0b96a}
+  tr:hover td{background:var(--row-hover)}
+  td.jira-cell{background:#131a2c;color:#aeb9dc}
+  td.manual-cell{cursor:cell}
+  td.manual-cell:hover{outline:1.5px dashed var(--brand);outline-offset:-2px}
+  td.editing{padding:0}
+  td.editing input{width:100%;border:2px solid var(--brand);padding:6px 8px;font-size:13px;font-family:inherit;outline:none;background:var(--panel);color:var(--ink)}
+  .row-arch td{background:#241416 !important;color:#c98f8f}
+  .badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:700}
+  .badge.active{background:var(--new);color:var(--green)}
+  .badge.arch{background:var(--miss);color:var(--red)}
+  .src{font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px}
+  .src.jira{background:var(--jira);color:var(--jira-ink)}
+  .src.manual{background:var(--manual);color:#e0b96a}
+  .rowbtn{padding:4px 9px;font-size:12px;border:1px solid var(--border);background:var(--panel);border-radius:6px;cursor:pointer;font-weight:600;color:var(--brand)}
+  .rowbtn:hover{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .rowbtn.mini{color:var(--muted)}
+  .rowbtn.mini:hover{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+  .empty{padding:60px 20px;text-align:center;color:var(--muted)}
+  .empty h2{color:var(--ink);font-weight:700}
+
+  /* overlay + modal + panel */
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:40;display:none}
+  .overlay.show{display:block}
+  .panel{position:fixed;top:0;right:0;height:100%;width:420px;max-width:92vw;background:var(--panel);z-index:50;box-shadow:-6px 0 30px rgba(0,0,0,.5);transform:translateX(100%);transition:.22s;display:flex;flex-direction:column}
+  .panel.show{transform:translateX(0)}
+  .panel h3{margin:0;padding:16px 20px;border-bottom:1px solid var(--border);font-size:16px;display:flex;align-items:center;gap:8px;color:var(--ink)}
+  .panel .body{padding:16px 20px;overflow:auto;flex:1}
+  .panel .foot{padding:14px 20px;border-top:1px solid var(--border);display:flex;gap:10px;justify-content:flex-end}
+  .field{margin-bottom:13px}
+  .field label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:4px}
+  .field input,.field textarea,.field select{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:7px;font-size:13px;font-family:inherit;background:var(--bg);color:var(--ink)}
+  .field textarea{resize:vertical;min-height:60px}
+  .field .ro{background:#1c2438;color:var(--muted)}
+  .jira-readonly{background:#131a2c;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:14px}
+  .jira-readonly .kv{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px dashed var(--border)}
+  .jira-readonly .kv:last-child{border:0}
+  .jira-readonly .kv b{color:var(--muted);font-weight:600}
+  .section-lbl{font-size:11px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--brand);margin:4px 0 10px}
+
+  .modal{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--panel);z-index:50;border-radius:12px;width:760px;max-width:94vw;max-height:88vh;display:none;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+  .modal.show{display:flex}
+  .modal h3{margin:0;padding:16px 22px;border-bottom:1px solid var(--border);font-size:17px;color:var(--ink)}
+  .modal .body{padding:18px 22px;overflow:auto}
+  .modal .foot{padding:14px 22px;border-top:1px solid var(--border);display:flex;gap:10px;justify-content:flex-end}
+  .buckets{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
+  .bucket{border:1px solid var(--border);border-radius:9px;padding:12px;text-align:center}
+  .bucket .n{font-size:26px;font-weight:800}
+  .bucket .l{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+  .bucket.new{background:var(--new)} .bucket.new .n{color:var(--green)}
+  .bucket.upd{background:var(--upd)} .bucket.upd .n{color:var(--amber)}
+  .bucket.unch{background:var(--unch)} .bucket.unch .n{color:var(--grey)}
+  .bucket.miss{background:var(--miss)} .bucket.miss .n{color:var(--red)}
+  details{border:1px solid var(--border);border-radius:8px;margin-bottom:8px}
+  details summary{padding:9px 12px;cursor:pointer;font-weight:700;font-size:13px;color:var(--ink)}
+  details .dtl{padding:4px 14px 12px}
+  .chg{font-size:12px;padding:3px 0;border-bottom:1px dashed var(--border)}
+  .chg .k{font-weight:700;color:var(--muted)}
+  .chg .old{color:var(--red);text-decoration:line-through;margin:0 6px}
+  .chg .new{color:var(--green);font-weight:600}
+  .histrow{font-size:12px;padding:8px 0;border-bottom:1px solid var(--border)}
+  .histrow .t{color:var(--muted);font-size:11px}
+  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--toast-bg);color:#fff;padding:11px 20px;border-radius:8px;font-size:13px;z-index:80;opacity:0;pointer-events:none;transition:.25s;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+  .toast.show{opacity:1;bottom:32px}
+  .toast.err{background:var(--red);color:#1a0d0d}
+  .maprow{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .maprow label{width:130px;font-weight:700;font-size:12px;color:var(--ink)}
+  .maprow select{flex:1;padding:7px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--ink)}
+  .hint{color:var(--muted);font-size:12px;margin:2px 0 14px}
+  .colrow{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px}
+  .colrow .cname{flex:1;font-weight:700;font-size:13px}
+  .colrow .ctype{font-size:11px;color:var(--muted);background:var(--unch);padding:2px 8px;border-radius:10px}
+  .colrow.locked{opacity:.75}
+  .addcol{border-top:1px dashed var(--border);margin-top:14px;padding-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}
+  .addcol .field{margin-bottom:0;min-width:160px;flex:1}
+  .addcol select{min-width:110px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🗄️ API Tracker</h1>
+  <span class="count-pill" id="statPill">0 records</span>
+  <div class="spacer"></div>
+  <button class="btn primary" onclick="openImport()" title="Supports Jira Excel/CSV export or Jira HTML export">⬆ Import Jira File</button>
+  <button class="btn" onclick="openAdd()">＋ Add New API</button>
+  <button class="btn" onclick="openColumns()">🧱 Manage Columns</button>
+  <button class="btn" id="undoBtn" onclick="undoImport()" disabled>↶ Undo Last Import</button>
+  <button class="btn" onclick="exportMaster()">⬇ Export Master Excel</button>
+  <input type="file" id="fileInput" accept=".xlsx,.xls,.csv,.html,.htm" style="display:none" onchange="handleFile(event)">
+</header>
+
+<div class="toolbar">
+  <input type="search" id="search" placeholder="🔍 Search any field…" oninput="render()">
+  <label><input type="checkbox" id="showArch" onchange="render()"> Show archived</label>
+  <span class="count-pill" id="filterPill"></span>
+</div>
+
+<div class="wrap">
+  <div class="tablecard">
+    <table id="tbl">
+      <thead id="thead"></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Overlay + Side Panel (Edit / Add) -->
+<div class="overlay" id="overlay" onclick="closeAll()"></div>
+<div class="panel" id="panel">
+  <h3 id="panelTitle">Edit</h3>
+  <div class="body" id="panelBody"></div>
+  <div class="foot">
+    <button class="btn" onclick="closeAll()">Cancel</button>
+    <button class="btn primary" id="panelSave">Save</button>
+  </div>
+</div>
+
+<!-- Import Preview Modal -->
+<div class="modal" id="importModal">
+  <h3>Import Preview</h3>
+  <div class="body" id="importBody"></div>
+  <div class="foot">
+    <button class="btn" onclick="closeAll()">Cancel</button>
+    <button class="btn primary" id="confirmImport">Confirm Import</button>
+  </div>
+</div>
+
+<!-- Column Mapping Modal -->
+<div class="modal" id="mapModal">
+  <h3>Map Columns</h3>
+  <div class="body" id="mapBody"></div>
+  <div class="foot">
+    <button class="btn" onclick="closeAll()">Cancel</button>
+    <button class="btn primary" id="mapContinue">Continue</button>
+  </div>
+</div>
+
+<!-- Manage Columns Modal -->
+<div class="modal" id="colsModal">
+  <h3>🧱 Manage Columns</h3>
+  <div class="body" id="colsBody"></div>
+  <div class="foot"><button class="btn" onclick="closeAll()">Close</button></div>
+</div>
+
+<!-- History Modal -->
+<div class="modal" id="histModal">
+  <h3 id="histTitle">Edit History</h3>
+  <div class="body" id="histBody"></div>
+  <div class="foot"><button class="btn" onclick="closeAll()">Close</button></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============================================================
+   API Tracker — Jira Import + Manual Update (single-file app)
+   Storage: localStorage. Files: SheetJS (xlsx.full.min.js via CDN).
+   ============================================================ */
+
+const STORAGE_KEY = 'apiTrackerData';
+
+// Field definitions drive the whole app.
+const JIRA_FIELDS = [
+  {k:'issueType', label:'Issue Type'},
+  {k:'summary',   label:'Summary'},
+  {k:'assignee',  label:'Assignee'},
+  {k:'reporter',  label:'Reporter'},
+  {k:'status',    label:'Status'},
+  {k:'created',   label:'Created'},
+  {k:'updated',   label:'Updated'},
+];
+// Default manual columns — shown on first run. After that, the live list lives in
+// state.columns and can be edited (add/remove/rename) via "Manage Columns".
+const DEFAULT_MANUAL_FIELDS = [
+  {k:'clientName',     label:'Client Name'},
+  {k:'expectedVolume', label:'Expected Volume'},
+  {k:'currentVolume',  label:'Current Volume (After Updated)'},
+  {k:'remarks',        label:'Remarks', long:true},
+  {k:'goLiveDate',     label:'Go Live Date', type:'date'},
+  {k:'customNotes',    label:'Custom Notes', long:true},
+];
+const JIRA_KEYS = JIRA_FIELDS.map(f=>f.k);
+
+// Live (mutable) manual/custom columns — the single source of truth for the app.
+function getColumns(){ return state.columns; }
+function getColumnKeys(){ return state.columns.map(f=>f.k); }
+
+function slugify(label){
+  let base = String(label||'').trim().toLowerCase().replace(/[^a-z0-9]+(.)/g,(m,c)=>c.toUpperCase()).replace(/[^a-zA-Z0-9]/g,'');
+  if(!base) base = 'col';
+  base = base.charAt(0).toLowerCase()+base.slice(1);
+  let key = base, i=1;
+  const taken = new Set([...JIRA_KEYS, ...getColumnKeys(), 'key']);
+  while(taken.has(key)){ key = base + (++i); }
+  return key;
+}
+
+function addColumn(label, type){
+  label = String(label||'').trim();
+  if(!label){ toast('Column name is required', true); return false; }
+  const dup = state.columns.some(c=>c.label.toLowerCase()===label.toLowerCase());
+  if(dup){ toast('A column named "'+label+'" already exists', true); return false; }
+  const k = slugify(label);
+  const col = {k, label};
+  if(type==='textarea') col.long = true;
+  else if(type==='date') col.type = 'date';
+  state.columns.push(col);
+  state.records.forEach(r=>{ if(r[k]===undefined) r[k]=''; });
+  save();
+  return true;
+}
+
+function removeColumn(k){
+  const col = state.columns.find(c=>c.k===k);
+  if(!col) return;
+  if(!confirm('Remove column "'+col.label+'"? Values already saved in this column will be deleted from every record.')) return;
+  state.columns = state.columns.filter(c=>c.k!==k);
+  state.records.forEach(r=>{ delete r[k]; });
+  save(); render(); renderColumnsModal();
+  toast('Removed column "'+col.label+'"');
+}
+
+// Header aliases for auto-detecting Jira export columns (normalized: lowercase, no spaces/underscores).
+const HEADER_ALIASES = {
+  key:        ['key','issuekey','id'],
+  issueType:  ['issuetype','type'],
+  summary:    ['summary','title'],
+  assignee:   ['assignee','assignedto'],
+  reporter:   ['reporter','creator'],
+  status:     ['status','state'],
+  created:    ['created','createddate','createdon'],
+  updated:    ['updated','updateddate','updatedon','lastupdated'],
+};
+
+let state = load();
+let pendingImport = null;   // { rows, diff } awaiting confirmation
+let pendingMap = null;      // { headers, rows } awaiting column mapping
+
+/* ---------- persistence ---------- */
+function blankState(){ return { version:1, records:[], lastImportSnapshot:null, columns: DEFAULT_MANUAL_FIELDS.map(f=>({...f})) }; }
+function load(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(!raw) return blankState();
+    const d = JSON.parse(raw);
+    if(!d.records) d.records = [];
+    if(!d.columns) d.columns = DEFAULT_MANUAL_FIELDS.map(f=>({...f})); // migrate older saved data
+    return d;
+  }catch(e){ console.error(e); return blankState(); }
+}
+function save(){
+  try{
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  }catch(e){
+    toast('⚠ Could not save — storage full or blocked. '+e.message, true);
+  }
+}
+
+/* ---------- helpers ---------- */
+function norm(s){ return String(s==null?'':s).toLowerCase().replace(/[\s_\-\.]/g,''); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function byKey(k){ return state.records.find(r=>r.key===k); }
+function nowTs(){ return new Date().toISOString(); }
+function fmtTs(t){ try{ return new Date(t).toLocaleString(); }catch(e){ return t; } }
+function toast(msg, err){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.className='toast show'+(err?' err':'');
+  clearTimeout(t._h); t._h=setTimeout(()=>t.className='toast',2600);
+}
+
+/* ---------- rendering ---------- */
+function render(){
+  const q = norm(document.getElementById('search').value);
+  const showArch = document.getElementById('showArch').checked;
+
+  // header
+  const thead = document.getElementById('thead');
+  let h = '<tr><th>Key</th>';
+  JIRA_FIELDS.forEach(f=> h+=`<th class="jira-h" title="Jira-managed (updates on import)">${f.label}</th>`);
+  getColumns().forEach(f=> h+=`<th class="manual-h" title="Manual (double-click to edit)">${f.label}</th>`);
+  h += '<th>Actions</th></tr>';
+  thead.innerHTML = h;
+
+  // rows
+  let rows = state.records.slice();
+  if(!showArch) rows = rows.filter(r=>!r.archived);
+  if(q) rows = rows.filter(r=>{
+    const hay = [r.key, ...JIRA_KEYS.map(k=>r[k]), ...getColumnKeys().map(k=>r[k])].map(norm).join(' ');
+    return hay.includes(q);
+  });
+
+  const tbody = document.getElementById('tbody');
+  if(rows.length===0){
+    tbody.innerHTML = `<tr><td colspan="${1+JIRA_FIELDS.length+getColumns().length+1}">
+      <div class="empty"><h2>No records ${q?'match your search':'yet'}</h2>
+      <p>${q?'Try a different search.':'Import a Jira file or click “Add New API” to begin.'}</p></div></td></tr>`;
+  } else {
+    let body='';
+    rows.forEach(r=>{
+      body += `<tr class="${r.archived?'row-arch':''}" data-key="${esc(r.key)}">`;
+      body += `<td><b>${esc(r.key)}</b> <span class="src ${r.source}">${r.source}</span></td>`;
+      JIRA_FIELDS.forEach(f=> body+=`<td class="jira-cell">${esc(r[f.k])}</td>`);
+      getColumns().forEach(f=> body+=`<td class="manual-cell" data-field="${f.k}" ondblclick="startInline(this,'${esc(r.key)}','${f.k}')">${esc(r[f.k])}</td>`);
+      body += `<td>
+        <button class="rowbtn" onclick="openEdit('${esc(r.key)}')">✎ Edit</button>
+        <button class="rowbtn mini" onclick="openHistory('${esc(r.key)}')">🕘 History</button>
+      </td>`;
+      body += '</tr>';
+    });
+    tbody.innerHTML = body;
+  }
+
+  document.getElementById('statPill').textContent = state.records.length + ' records';
+  document.getElementById('filterPill').textContent = rows.length + ' shown';
+  document.getElementById('undoBtn').disabled = !state.lastImportSnapshot;
+}
+
+/* ---------- inline editing (Excel-like) ---------- */
+function startInline(td, key, field){
+  if(td.classList.contains('editing')) return;
+  const rec = byKey(key); if(!rec) return;
+  const old = rec[field]==null?'':rec[field];
+  td.classList.add('editing');
+  td.innerHTML = `<input value="${esc(old)}">`;
+  const inp = td.firstChild;
+  inp.focus(); inp.select();
+  const commit = ()=>{
+    const val = inp.value;
+    td.classList.remove('editing');
+    if(val !== String(old)){
+      applyManualChange(key, field, val);
+      toast('Saved '+key+' · '+field);
+    }
+    render();
+  };
+  inp.addEventListener('keydown', e=>{
+    if(e.key==='Enter'){ commit(); }
+    else if(e.key==='Escape'){ td.classList.remove('editing'); render(); }
+  });
+  inp.addEventListener('blur', commit);
+}
+
+function applyManualChange(key, field, val){
+  const rec = byKey(key); if(!rec) return;
+  const old = rec[field]==null?'':rec[field];
+  if(String(old)===String(val)) return;
+  rec[field] = val;
+  rec.history = rec.history || [];
+  rec.history.push({ ts:nowTs(), field, oldValue:old, newValue:val });
+  save();
+}
+
+/* ---------- side panel: Edit / Add ---------- */
+let panelMode=null, panelKey=null;
+
+function openEdit(key){
+  const rec = byKey(key); if(!rec) return;
+  panelMode='edit'; panelKey=key;
+  document.getElementById('panelTitle').innerHTML = '✎ Edit &nbsp;<span class="src '+rec.source+'">'+esc(key)+'</span>';
+  let jira = '<div class="jira-readonly"><div class="section-lbl" style="color:var(--jira-ink)">Jira fields (read-only)</div>';
+  JIRA_FIELDS.forEach(f=> jira+=`<div class="kv"><b>${f.label}</b><span>${esc(rec[f.k])||'—'}</span></div>`);
+  jira += '</div>';
+  document.getElementById('panelBody').innerHTML =
+    jira + '<div class="section-lbl">Manual fields</div>' + manualFormFields(rec);
+  document.getElementById('panelSave').onclick = savePanelEdit;
+  showPanel();
+}
+
+function openAdd(){
+  panelMode='add'; panelKey=null;
+  document.getElementById('panelTitle').textContent = '＋ Add New API';
+  const empty = {};
+  document.getElementById('panelBody').innerHTML =
+    `<div class="field"><label>Key * (e.g. API-500)</label><input id="f_key" placeholder="API-500"></div>
+     <div class="hint">A record you create manually. These values are overwritten if a matching Key is later imported from Jira.</div>
+     <div class="section-lbl">Jira fields</div>` + jiraFormFields(empty) +
+     `<div class="section-lbl">Manual fields</div>` + manualFormFields(empty);
+  document.getElementById('panelSave').onclick = savePanelAdd;
+  showPanel();
+}
+
+function jiraFormFields(rec){
+  let s='';
+  JIRA_FIELDS.forEach(f=>{
+    const v = esc(rec[f.k]==null?'':rec[f.k]);
+    s += `<div class="field"><label>${f.label}</label><input id="f_${f.k}" type="text" value="${v}"></div>`;
+  });
+  return s;
+}
+
+function manualFormFields(rec){
+  let s='';
+  getColumns().forEach(f=>{
+    const v = esc(rec[f.k]==null?'':rec[f.k]);
+    s += `<div class="field"><label>${f.label}</label>`;
+    if(f.options){
+      s += `<select id="f_${f.k}">`+ f.options.map(o=>`<option ${String(rec[f.k]||'')===o?'selected':''} value="${o}">${o||'—'}</option>`).join('') +`</select>`;
+    } else if(f.long){
+      s += `<textarea id="f_${f.k}">${v}</textarea>`;
+    } else {
+      s += `<input id="f_${f.k}" type="${f.type||'text'}" value="${v}">`;
+    }
+    s += '</div>';
+  });
+  return s;
+}
+
+function savePanelEdit(){
+  const rec = byKey(panelKey); if(!rec) return;
+  getColumns().forEach(f=>{
+    const val = document.getElementById('f_'+f.k).value;
+    applyManualChange(panelKey, f.k, val);
+  });
+  save(); render(); closeAll();
+  toast('Saved changes to '+panelKey);
+}
+
+function savePanelAdd(){
+  const key = document.getElementById('f_key').value.trim();
+  if(!key){ toast('Key is required', true); return; }
+  if(byKey(key)){ toast('Key '+key+' already exists', true); return; }
+  const rec = { key, source:'manual', archived:false, history:[] };
+  JIRA_FIELDS.forEach(f=> rec[f.k] = document.getElementById('f_'+f.k).value );
+  getColumns().forEach(f=> rec[f.k] = document.getElementById('f_'+f.k).value );
+  rec.history.push({ ts:nowTs(), field:'(created)', oldValue:'', newValue:'manual record' });
+  state.records.push(rec);
+  save(); render(); closeAll();
+  toast('Added '+key);
+}
+
+/* ---------- manage columns (add / remove manual columns) ---------- */
+function openColumns(){
+  renderColumnsModal();
+  showModal('colsModal');
+}
+
+function renderColumnsModal(){
+  const cols = getColumns();
+  const rows = cols.length ? cols.map(c=>`
+    <div class="colrow">
+      <span class="cname">${esc(c.label)}</span>
+      <span class="ctype">${c.long?'long text':(c.type==='date'?'date':'text')}</span>
+      <button class="rowbtn mini" onclick="removeColumn('${esc(c.k)}')">🗑 Remove</button>
+    </div>`).join('')
+    : '<p class="hint">No manual columns yet — add one below.</p>';
+
+  document.getElementById('colsBody').innerHTML = `
+    <p class="hint">Jira-imported columns (${JIRA_FIELDS.map(f=>f.label).join(', ')}) are fixed since they come from your Jira export. You can freely add or remove <b>manual</b> columns below — they'll show up in the table, the Add/Edit panel, and Excel export.</p>
+    <div class="section-lbl">Current manual columns</div>
+    ${rows}
+    <div class="addcol">
+      <div class="field"><label>New column name</label><input id="newColLabel" placeholder="e.g. Priority Tier"></div>
+      <div class="field"><label>Type</label>
+        <select id="newColType">
+          <option value="text">Text</option>
+          <option value="textarea">Long text</option>
+          <option value="date">Date</option>
+        </select>
+      </div>
+      <button class="btn primary" onclick="handleAddColumn()">＋ Add Column</button>
+    </div>
+  `;
+}
+
+function handleAddColumn(){
+  const label = document.getElementById('newColLabel').value;
+  const type = document.getElementById('newColType').value;
+  const ok = addColumn(label, type);
+  if(ok){
+    document.getElementById('newColLabel').value='';
+    render();
+    renderColumnsModal();
+    toast('Added column "'+label.trim()+'"');
+  }
+}
+
+/* ---------- history ---------- */
+function openHistory(key){
+  const rec = byKey(key); if(!rec) return;
+  document.getElementById('histTitle').textContent = 'Edit History — '+key;
+  const h = (rec.history||[]).slice().reverse();
+  document.getElementById('histBody').innerHTML = h.length
+    ? h.map(e=>`<div class="histrow"><div class="t">${fmtTs(e.ts)}</div>
+        <b>${esc(e.field)}</b>: <span class="chg"><span class="old">${esc(e.oldValue)||'∅'}</span>→ <span class="new">${esc(e.newValue)||'∅'}</span></span></div>`).join('')
+    : '<p style="color:var(--muted)">No edits recorded yet.</p>';
+  showModal('histModal');
+}
+
+/* ---------- import ---------- */
+function openImport(){ document.getElementById('fileInput').value=''; document.getElementById('fileInput').click(); }
+
+function handleFile(ev){
+  const file = ev.target.files[0]; if(!file) return;
+  const ext = (file.name.split('.').pop()||'').toLowerCase();
+  if(ext==='html' || ext==='htm'){
+    const reader = new FileReader();
+    reader.onload = e=>{
+      try{
+        const rows = parseJiraHtml(e.target.result);
+        if(!rows.length){ toast('No issue rows found in HTML file', true); return; }
+        processRows(rows);
+      }catch(err){ toast('Could not read HTML file: '+err.message, true); }
+    };
+    reader.readAsText(file);
+    return;
+  }
+  if(typeof XLSX === 'undefined'){
+    toast('⚠ Excel library did not load — check your internet connection and retry', true);
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = e=>{
+    try{
+      const wb = XLSX.read(e.target.result, {type:'array'});
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(ws, {defval:'', raw:false});
+      if(!rows.length){ toast('File has no data rows', true); return; }
+      processRows(rows);
+    }catch(err){ toast('Could not read file: '+err.message, true); }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+// Parse a Jira "Export > HTML" issue table into the same {header:value} row
+// shape SheetJS produces, so it flows through the normal mapping/preview pipeline.
+function parseJiraHtml(htmlText){
+  const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+  const table = doc.getElementById('issuetable') || doc.querySelector('table.issuetable') || doc.querySelector('table');
+  if(!table) return [];
+
+  // Column order + labels come from the header row's data-id / text.
+  const ths = Array.from(table.querySelectorAll('thead th'));
+  const cols = ths.map(th=>({
+    id: th.getAttribute('data-id') || norm(th.textContent),
+    label: th.textContent.replace(/\s+/g,' ').trim()
+  }));
+  if(!cols.length) return [];
+
+  const trs = Array.from(table.querySelectorAll('tbody tr.issuerow, tbody tr[data-issuekey]'));
+  const rows = trs.map(tr=>{
+    const row = {};
+    cols.forEach((col, i)=>{
+      const td = tr.children[i];
+      if(!td) return;
+      let val;
+      if(col.id==='issuekey'){
+        const a = td.querySelector('a[data-issue-key]');
+        val = a ? a.getAttribute('data-issue-key') : td.textContent;
+      } else {
+        val = td.textContent;
+      }
+      val = val.replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+      row[col.label] = val;
+    });
+    return row;
+  });
+  return rows;
+}
+
+// Try auto-mapping; if Key can't be found, open the mapping modal.
+function processRows(rows){
+  const headers = Object.keys(rows[0]);
+  const map = autoMap(headers);
+  if(!map.key){ pendingMap = {headers, rows}; openMapModal(headers, map); return; }
+  buildPreview(rows, map);
+}
+
+function autoMap(headers){
+  const map = {};
+  const normHeaders = headers.map(h=>({raw:h, n:norm(h)}));
+  Object.keys(HEADER_ALIASES).forEach(field=>{
+    for(const alias of HEADER_ALIASES[field]){
+      const hit = normHeaders.find(h=>h.n===alias);
+      if(hit){ map[field]=hit.raw; break; }
+    }
+  });
+  return map;
+}
+
+function openMapModal(headers, auto){
+  const fields = [{k:'key',label:'Key *'}].concat(JIRA_FIELDS);
+  const opts = h=>'<option value="">— none —</option>'+headers.map(x=>`<option ${auto[h]===x?'selected':''} value="${esc(x)}">${esc(x)}</option>`).join('');
+  document.getElementById('mapBody').innerHTML =
+    `<p class="hint">We couldn't auto-detect the <b>Key</b> column. Match each field to a column from your file.</p>`+
+    fields.map(f=>`<div class="maprow"><label>${f.label}</label><select id="map_${f.k}">${opts(f.k)}</select></div>`).join('');
+  document.getElementById('mapContinue').onclick = ()=>{
+    const map = {}; map.key = document.getElementById('map_key').value;
+    JIRA_FIELDS.forEach(f=> map[f.k]=document.getElementById('map_'+f.k).value );
+    if(!map.key){ toast('Key column is required', true); return; }
+    buildPreview(pendingMap.rows, map);
+  };
+  showModal('mapModal');
+}
+
+// Compare imported rows to current records → New / Updated / Unchanged / Missing.
+function buildPreview(rows, map){
+  const importedByKey = {};
+  rows.forEach(row=>{
+    const key = String(row[map.key]||'').trim();
+    if(!key) return;
+    const rec = {key};
+    JIRA_FIELDS.forEach(f=> rec[f.k] = map[f.k]!=null && map[f.k]!=='' ? String(row[map[f.k]]==null?'':row[map[f.k]]) : '' );
+    importedByKey[key] = rec;
+  });
+
+  const diff = {news:[], updated:[], unchanged:[], missing:[]};
+  Object.values(importedByKey).forEach(imp=>{
+    const cur = byKey(imp.key);
+    if(!cur){ diff.news.push(imp); return; }
+    const changes=[];
+    JIRA_FIELDS.forEach(f=>{
+      const ov = cur[f.k]==null?'':String(cur[f.k]);
+      const nv = imp[f.k]==null?'':String(imp[f.k]);
+      if(map[f.k] && ov!==nv) changes.push({field:f.label, k:f.k, old:ov, new:nv});
+    });
+    if(changes.length || cur.archived) diff.updated.push({imp, changes, wasArchived:cur.archived});
+    else diff.unchanged.push(imp);
+  });
+  // missing = existing non-archived jira/manual records not present in this import
+  state.records.forEach(r=>{
+    if(!importedByKey[r.key] && !r.archived) diff.missing.push(r);
+  });
+
+  pendingImport = {importedByKey, map, diff};
+  renderPreview(diff);
+}
+
+function renderPreview(diff){
+  const changeList = (arr)=> arr.map(u=>`<details><summary>${esc(u.imp.key)} — ${u.changes.length} field(s)${u.wasArchived?' · un-archives':''}</summary><div class="dtl">${
+    u.changes.map(c=>`<div class="chg"><span class="k">${c.field}:</span> <span class="old">${esc(c.old)||'∅'}</span><span class="new">${esc(c.new)||'∅'}</span></div>`).join('') || '<i>only un-archives</i>'
+  }</div></details>`).join('');
+  const simpleList = (arr,f)=> arr.length? '<details><summary>'+arr.length+' record(s)</summary><div class="dtl">'+arr.map(r=>esc(f(r))).join('<br>')+'</div></details>':'';
+
+  document.getElementById('importBody').innerHTML = `
+    <div class="buckets">
+      <div class="bucket new"><div class="n">${diff.news.length}</div><div class="l">New</div></div>
+      <div class="bucket upd"><div class="n">${diff.updated.length}</div><div class="l">Updated</div></div>
+      <div class="bucket unch"><div class="n">${diff.unchanged.length}</div><div class="l">Unchanged</div></div>
+      <div class="bucket miss"><div class="n">${diff.missing.length}</div><div class="l">Missing</div></div>
+    </div>
+    <p class="hint">✔ Manual fields (Client, Volumes, Remarks, Go Live…) are preserved. Only Jira fields update. Missing records are archived, never deleted.</p>
+    <div class="section-lbl">Updated</div>${diff.updated.length?changeList(diff.updated):'<p class="hint">None</p>'}
+    <div class="section-lbl">New</div>${simpleList(diff.news, r=>r.key+' — '+(r.summary||''))||'<p class="hint">None</p>'}
+    <div class="section-lbl">Missing (will be archived)</div>${simpleList(diff.missing, r=>r.key+' — '+(r.summary||r.clientName||''))||'<p class="hint">None</p>'}
+    <div class="section-lbl">Unchanged</div>${simpleList(diff.unchanged, r=>r.key)||'<p class="hint">None</p>'}
+  `;
+  document.getElementById('confirmImport').onclick = confirmImport;
+  showModal('importModal');
+}
+
+function confirmImport(){
+  if(!pendingImport) return;
+  // snapshot for undo (deep copy)
+  state.lastImportSnapshot = JSON.parse(JSON.stringify(state.records));
+  const {importedByKey, diff} = pendingImport;
+
+  // New records
+  diff.news.forEach(imp=>{
+    const rec = {key:imp.key, source:'jira', archived:false, history:[]};
+    JIRA_KEYS.forEach(k=> rec[k]=imp[k]==null?'':imp[k]);
+    getColumnKeys().forEach(k=> rec[k]='');
+    rec.history.push({ts:nowTs(), field:'(imported)', oldValue:'', newValue:'new from Jira'});
+    state.records.push(rec);
+  });
+  // Updated (write ONLY Jira fields; clear archived)
+  diff.updated.forEach(u=>{
+    const rec = byKey(u.imp.key); if(!rec) return;
+    JIRA_KEYS.forEach(k=>{ if(pendingImport.map[k]) rec[k]=u.imp[k]==null?'':u.imp[k]; });
+    if(rec.archived){ rec.archived=false; }
+  });
+  // Unchanged that were archived but present now → un-archive
+  diff.unchanged.forEach(imp=>{ const rec=byKey(imp.key); if(rec && rec.archived) rec.archived=false; });
+  // Missing → archive (never delete)
+  diff.missing.forEach(r=>{ const rec=byKey(r.key); if(rec) rec.archived=true; });
+
+  save(); render(); closeAll();
+  pendingImport=null; pendingMap=null;
+  toast(`Import complete — ${diff.news.length} new, ${diff.updated.length} updated, ${diff.missing.length} archived`);
+}
+
+function undoImport(){
+  if(!state.lastImportSnapshot){ toast('Nothing to undo', true); return; }
+  if(!confirm('Undo the last import? This restores records to just before the last import (manual edits made after the import will be lost).')) return;
+  state.records = state.lastImportSnapshot;
+  state.lastImportSnapshot = null;
+  save(); render();
+  toast('Last import undone');
+}
+
+/* ---------- export ---------- */
+function exportMaster(){
+  if(typeof XLSX === 'undefined'){
+    toast('⚠ Excel library not loaded yet — check your connection and try again in a moment', true);
+    return;
+  }
+  if(!state.records.length){ toast('No records to export', true); return; }
+  const cols = ['Key', ...JIRA_FIELDS.map(f=>f.label), ...getColumns().map(f=>f.label), 'Record Status', 'Source'];
+  const data = state.records.map(r=>{
+    const o = {Key:r.key};
+    JIRA_FIELDS.forEach(f=> o[f.label]=r[f.k]||'');
+    getColumns().forEach(f=> o[f.label]=r[f.k]||'');
+    o['Record Status'] = r.archived?'Archived (not in latest import)':'Active';
+    o['Source'] = r.source;
+    return o;
+  });
+  try{
+    const ws = XLSX.utils.json_to_sheet(data, {header:cols});
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Master');
+    const d = new Date().toISOString().slice(0,10);
+    XLSX.writeFile(wb, `API-Master-${d}.xlsx`);
+    toast('Exported '+data.length+' records');
+  }catch(err){
+    toast('⚠ Export failed: '+err.message, true);
+  }
+}
+
+/* ---------- modal/panel plumbing ---------- */
+function showPanel(){ document.getElementById('overlay').classList.add('show'); document.getElementById('panel').classList.add('show'); }
+function showModal(id){ document.getElementById('overlay').classList.add('show'); document.getElementById(id).classList.add('show'); }
+function closeAll(){
+  document.getElementById('overlay').classList.remove('show');
+  document.querySelectorAll('.panel,.modal').forEach(el=>el.classList.remove('show'));
+}
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeAll(); });
+
+/* ---------- boot ---------- */
+render();
+</script>
+</body>
+</html>
